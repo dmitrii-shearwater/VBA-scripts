@@ -1,130 +1,53 @@
 @echo off
 setlocal enabledelayedexpansion
 
-set "REPO_DIR=%~1"
-if "%REPO_DIR%"=="" set "REPO_DIR=%cd%"
+set "LOG=%TEMP%\git_pull_debug.log"
+echo === %DATE% %TIME% === > "%LOG%"
 
-echo Repo directory: "%REPO_DIR%"
-cd /d "%REPO_DIR%" || (echo ERROR: Folder not found. & pause & exit /b 1)
-
-git --version >NUL 2>&1 || (echo ERROR: Git is not installed or not on PATH. & pause & exit /b 1)
-git rev-parse --is-inside-work-tree >NUL 2>&1 || (echo ERROR: This folder is not a Git repository. & pause & exit /b 1)
-
-for /f %%C in ('git status --porcelain ^| find /c /v ""') do set CHANGES=%%C
-set "DID_STASH="
-if NOT "%CHANGES%"=="0" (
-  echo.
-  echo You have %CHANGES% uncommitted change(s).
-  2>nul choice /M "Stash them temporarily before switching branches?"
-  if errorlevel 2 (
-    echo Proceeding WITHOUT stashing...
-  ) else if errorlevel 1 (
-    echo Stashing...
-    git stash push -u -m "auto-stash before branch switch" || (
-      echo ERROR: Stash failed. Resolve and retry.
-      pause
-      exit /b 1
-    )
-    set "DID_STASH=1"
-  ) else (
-    echo (CHOICE not available; defaulting to NO stash)
-  )
+call :log "Starting in: %cd%"
+if not "%~1"=="" (
+  cd /d "%~1" || (call :log "ERROR: cd failed to %~1" & goto :showlog)
+  call :log "Switched to: %cd%"
 )
 
-echo.
-echo Fetching latest...
-git fetch --all --prune
-if errorlevel 1 (
-  echo ERROR: Fetch failed (network/auth?).
-  goto :unstash_and_fail
-)
+git --version >>"%LOG%" 2>&1 || (call :log "ERROR: git not on PATH" & goto :showlog)
+git rev-parse --is-inside-work-tree >>"%LOG%" 2>&1 || (call :log "ERROR: not a git repo" & goto :showlog)
 
-echo.
+git fetch --all --prune >>"%LOG%" 2>&1 || (call :log "ERROR: fetch failed" & goto :showlog)
+
 echo Remote branches (origin/*):
-set /a i=0
-for /f "delims=" %%b in ('
-  git for-each-ref --format="%%(refname:short)" refs/remotes/origin ^
-  ^| findstr /v /c:"origin/HEAD"
-') do (
-  set /a i+=1
-  set "RB_!i!=%%b"
-  echo   [!i!] %%b
-)
+git for-each-ref --format="%%(refname:short)" refs/remotes/origin | findstr /v /c:"origin/HEAD"
+git for-each-ref --format="%%(refname:short)" refs/remotes/origin | findstr /v /c:"origin/HEAD" >>"%LOG%" 2>&1
 
-if "%i%"=="0" (
-  echo ERROR: No remote branches found under origin/.
-  goto :unstash_and_fail
-)
+set /p REMOTE_BRANCH=Type remote branch (e.g. origin/main): 
+echo REMOTE_BRANCH=%REMOTE_BRANCH%>>"%LOG%"
 
-echo.
-set /p NUM=Enter the number of the branch to pull (1-%i%): 
-if not defined NUM (
-  echo ERROR: No selection made.
-  goto :unstash_and_fail
-)
+set "LOCAL_BRANCH=%REMOTE_BRANCH%"
+echo %LOCAL_BRANCH% | findstr /b /c:"origin/" >nul && set "LOCAL_BRANCH=%LOCAL_BRANCH:origin/=%"
+echo LOCAL_BRANCH=%LOCAL_BRANCH%>>"%LOG%"
 
-for /f "delims=0123456789" %%X in ("%NUM%") do set NONNUM=%%X
-if defined NONNUM (
-  echo ERROR: Please enter a number between 1 and %i%.
-  goto :unstash_and_fail
-)
-
-set "SEL=!RB_%NUM%!"
-if not defined SEL (
-  echo ERROR: Invalid selection.
-  goto :unstash_and_fail
-)
-
-set "LOCAL=%SEL:origin/=%"
-echo.
-echo Selected: %SEL%
-echo Local branch name will be: %LOCAL%
-
-git show-ref --verify --quiet "refs/heads/%LOCAL%"
+git show-ref --verify --quiet "refs/heads/%LOCAL_BRANCH%"
 if errorlevel 1 (
-  echo Creating local branch "%LOCAL%" tracking "%SEL%"...
-  git checkout -b "%LOCAL%" --track "%SEL%" || goto :unstash_and_fail
+  git checkout -b "%LOCAL_BRANCH%" --track "%REMOTE_BRANCH%" >>"%LOG%" 2>&1 || (call :log "ERROR: checkout -b failed" & goto :showlog)
 ) else (
-  echo Checking out existing local branch "%LOCAL%"...
-  git checkout "%LOCAL%" || goto :unstash_and_fail
+  git checkout "%LOCAL_BRANCH%" >>"%LOG%" 2>&1 || (call :log "ERROR: checkout failed" & goto :showlog)
 )
 
-echo.
-echo Pulling latest into "%LOCAL%" (rebase)...
-git pull --rebase origin "%LOCAL%"
-if errorlevel 1 (
-  echo.
-  echo ERROR: Pull/rebase failed (likely conflicts).
-  echo Fix conflicts, then run:
-  echo   git add <fixed files>
-  echo   git rebase --continue
-  goto :unstash_and_fail
-)
+git pull --rebase origin "%LOCAL_BRANCH%" >>"%LOG%" 2>&1 || (call :log "ERROR: pull --rebase failed" & goto :showlog)
 
-echo.
-echo Branch "%LOCAL%" is up-to-date with origin.
+cscript //nologo vbac.wsf combine
 
-:done
-if defined DID_STASH (
-  echo.
-  echo Restoring stashed changes: git stash pop
-  git stash pop
-  if errorlevel 1 (
-    echo NOTE: Stash pop reported conflicts. Resolve them, then commit.
-  )
-)
+call :log "SUCCESS"
+goto :showlog
+
+:log
+echo %~1
+echo %~1>>"%LOG%"
+goto :eof
+
+:showlog
 echo.
-echo Finished.
+echo ===== LOG FILE =====
+type "%LOG%"
+echo ====================
 pause
-exit /b 0
-
-:unstash_and_fail
-if defined DID_STASH (
-  echo.
-  echo Attempting to restore your changes: git stash pop
-  git stash pop
-)
-echo.
-echo Operation failed.
-pause
-exit /b 1
