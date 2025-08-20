@@ -11,10 +11,10 @@ Option Explicit
 
 Private Sub Workbook_AfterSave(ByVal Success As Boolean)
     On Error Resume Next
-    If Success Then modGitOnSave.GitExportCommitPush
+    If Success Then modGitOnSave.VBAExport
 End Sub
 
 'Private Sub Workbook_BeforeSave(ByVal SaveAsUI As Boolean, Cancel As Boolean)
 '    On Error Resume Next
-'    modGitOnSave.GitExportCommitPush
+'    modGitOnSave.VBAExport
 'End Sub
